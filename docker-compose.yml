@@ -1,0 +1,68 @@
+x-backend-common: &backend-common
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+  env_file:
+    - ./backend/.env
+  volumes:
+    # Shared SQLite/PostgreSQL-ready storage, certificate uploads, and ChromaDB index across all instances
+    - ./backend/data:/app/data
+  restart: unless-stopped
+  healthcheck:
+    test:
+      [
+        "CMD",
+        "python",
+        "-c",
+        "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).read()",
+      ]
+    interval: 15s
+    timeout: 5s
+    retries: 3
+    start_period: 15s
+
+services:
+  backend-1:
+    <<: *backend-common
+    environment:
+      INSTANCE_ID: backend-1
+      DATABASE_URL: sqlite:////app/data/fds.db
+      UPLOAD_DIR: /app/data/uploads
+      VECTOR_STORE_DIR: /app/data/chroma_db
+
+  backend-2:
+    <<: *backend-common
+    environment:
+      INSTANCE_ID: backend-2
+      DATABASE_URL: sqlite:////app/data/fds.db
+      UPLOAD_DIR: /app/data/uploads
+      VECTOR_STORE_DIR: /app/data/chroma_db
+
+  backend-3:
+    <<: *backend-common
+    environment:
+      INSTANCE_ID: backend-3
+      DATABASE_URL: sqlite:////app/data/fds.db
+      UPLOAD_DIR: /app/data/uploads
+      VECTOR_STORE_DIR: /app/data/chroma_db
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      # Exposes unified load-balanced API on port 8000 (matches frontend VITE_API_BASE_URL)
+      - "8000:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      backend-1:
+        condition: service_healthy
+      backend-2:
+        condition: service_healthy
+      backend-3:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
